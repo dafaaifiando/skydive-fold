@@ -34,6 +34,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -99,12 +101,12 @@ fun HomeScreen(
         ) {
             Column {
                 Text(
-                    text = "Skydive Fold",
+                    text = "Skydive Fold Classic",
                     style = MaterialTheme.typography.displaySmall,
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Asisten otonom 3-Tier · Zero-Clutter Orb",
+                    text = "Classic ${com.skydive.fold.BuildConfig.VERSION_NAME.substringBefore('-')} · Kursor Sky",
                     style = MaterialTheme.typography.bodyMedium,
                     color = LocalSkydiveColors.current.textSecondary
                 )
@@ -113,6 +115,23 @@ fun HomeScreen(
                 label = geometry.posture.label,
                 color = if (orbVisible) SkydiveColors.Emerald else MaterialTheme.colorScheme.primary
             )
+        }
+
+        MinimalCard {
+            Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.fillMaxWidth()) {
+                Text("Kirim otomatis WhatsApp",style=MaterialTheme.typography.titleMedium,
+                    modifier=Modifier.weight(1f))
+                androidx.compose.material3.Switch(
+                    modifier=Modifier.semantics { contentDescription="Kirim otomatis WhatsApp" },
+                    checked=config.autoWhatsApp,
+                    onCheckedChange={ on ->
+                        SkydiveApp.instance.configStore.update{it.copy(autoWhatsApp=on)}
+                    },enabled=!liveState.isActive)
+            }
+            Text(if(config.autoWhatsApp)
+                "Mode Action mengirim langsung tanpa konfirmasi. Sebut penerima dan isi, atau ucapkan “Kirim pesan aku OTW” di chat aktif. “Kirim draf ini” mengirim draf yang terlihat. Suara sekitar bisa ikut terdengar."
+                else "Aktifkan untuk mengirim pesan langsung dari chat terbuka. “Ketik pesan” hanya mengisi draf.",
+                style=MaterialTheme.typography.bodySmall,color=LocalSkydiveColors.current.textSecondary)
         }
 
         if (isExpandedScreen) {
@@ -284,7 +303,7 @@ private fun HeroControlCard(
                         text = when {
                             liveActive -> "Skydive Live Aktif"
                             orbVisible && handsFreeOn -> "Hands-Free Aktif"
-                            orbVisible -> "Skydive Orb Aktif"
+                            orbVisible -> "Kursor Sky Aktif"
                             else -> "Siap Mengudara"
                         },
                         style = MaterialTheme.typography.titleMedium,
@@ -309,7 +328,7 @@ private fun HeroControlCard(
                 label = when {
                     liveActive -> "LIVE ON"
                     orbVisible && handsFreeOn -> "MIC ON"
-                    orbVisible -> "ORB ON"
+                    orbVisible -> "JOY ON"
                     else -> "IDLE"
                 },
                 color = when {
@@ -324,9 +343,9 @@ private fun HeroControlCard(
 
         Text(
             text = if (liveReady) {
-                "Ketuk Orb 1× untuk masuk mode Skydive Live (suara 2-arah + layar real-time + kursor maskot hidup). Tahan Orb untuk mengetik atau ganti mode."
+                "Ketuk Sky 1× untuk masuk mode Skydive Live (suara 2-arah + layar real-time + kursor maskot hidup). Tahan Sky untuk mengetik atau ganti mode."
             } else {
-                "Ketuk Orb 1× untuk menyalakan/mematikan dengar otomatis (tanpa ketuk ulang setiap kalimat). Tahan Orb untuk mengetik atau ganti mode."
+                "Ketuk Sky 1× untuk menyalakan/mematikan dengar otomatis (tanpa ketuk ulang setiap kalimat). Tahan Sky untuk mengetik atau ganti mode."
             },
             style = MaterialTheme.typography.bodyMedium,
             color = ext.textSecondary,
@@ -410,8 +429,8 @@ private fun HeroControlCard(
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = when {
-                    orbVisible -> "Sembunyikan Skydive Orb"
-                    readyToLaunch -> "Tampilkan Skydive Orb"
+                    orbVisible -> "Sembunyikan Kursor Sky"
+                    readyToLaunch -> "Tampilkan Kursor Sky"
                     else -> "Aktifkan Aksesibilitas Dulu"
                 },
                 fontWeight = FontWeight.SemiBold,
@@ -482,7 +501,7 @@ private fun HeroControlCard(
                     text = if (hardwareShortcutActive) {
                         "Tekan tombol pintasan (Power + Vol Naik) untuk matikan & nyalakan Skydive seketika sebelum/sesudah m-Banking."
                     } else {
-                        "Aktifkan 'Pintasan Skydive Fold' 1× (pilih Tombol Samping + Vol Naik) agar nanti cukup 1 tekan tombol fisik untuk ON/OFF!"
+                        "Aktifkan 'Pintasan Skydive Fold Classic' 1× (pilih Tombol Samping + Vol Naik) agar nanti cukup 1 tekan tombol fisik untuk ON/OFF!"
                     },
                     fontSize = 11.5.sp,
                     lineHeight = 15.5.sp,
@@ -665,7 +684,7 @@ private fun ReadinessChecklistCard(
             PermissionRow(
                 icon = SkydiveIcons.AccessibilityNew,
                 title = "Layanan Aksesibilitas",
-                subtitle = "Kontrol UI, Smart Vision otomatis, & Orb tanpa ikon notifikasi",
+                subtitle = "Kontrol UI, Smart Vision otomatis, dan kursor Sky",
                 granted = permissions.accessibilityGranted,
                 onClick = onOpenAccessibilitySettings
             )
@@ -798,7 +817,7 @@ private fun OneUiGuideCard(onOpenAppInfo: () -> Unit) {
                 modifier = Modifier.padding(top = 12.dp)
             ) {
                 Text(
-                    text = "1. Coba aktifkan Skydive Fold di Aksesibilitas hingga muncul Restricted setting.\n" +
+                    text = "1. Coba aktifkan Skydive Fold Classic di Aksesibilitas hingga muncul Restricted setting.\n" +
                         "2. Ketuk Buka Info Aplikasi → ikon titik tiga (kanan atas) → Allow restricted settings.\n" +
                         "3. Atur Baterai aplikasi ke Unrestricted agar tidak dimatikan sistem.",
                     style = MaterialTheme.typography.bodyMedium,
@@ -816,7 +835,7 @@ private fun OneUiGuideCard(onOpenAppInfo: () -> Unit) {
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Buka Info Aplikasi Skydive Fold")
+                    Text("Buka Info Aplikasi Skydive Fold Classic")
                 }
             }
         }

@@ -546,8 +546,29 @@ fun SettingsScreen(isExpandedScreen: Boolean) {
             }
             Spacer(modifier = Modifier.height(12.dp))
             SettingToggleRow(
-                title = "Maskot Kursor Hidup (Gliding Sky Cursor)",
-                subtitle = "Maskot bermata meluncur ke tombol saat mengetuk & menggeser layar",
+                title = "Peredam bising adaptif",
+                subtitle = "Saring derau dan dengung sebelum suara diteruskan ke pengenal Indonesia dan Gemini Live. Suara orang lain masih bisa terdengar. Berlaku mulai sesi berikutnya.",
+                checked = config.enableVoiceDenoise,
+                onCheckedChange = { v -> store.update { it.copy(enableVoiceDenoise = v) } }
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            SettingToggleRow(
+                title = "Pemeriksaan dikte lokal • Classic ${com.skydive.fold.BuildConfig.VERSION_NAME.substringBefore('-')}",
+                subtitle = "Membantu memeriksa dikte saat Kirim otomatis WhatsApp aktif. Gemini Live tetap menerima suara dan memilih tindakan. Berlaku mulai sesi berikutnya.",
+                checked = config.enableInstantVoice,
+                onCheckedChange = { v -> store.update { it.copy(enableInstantVoice = v) } }
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            SettingToggleRow(
+                title = "Pelacakan lokal saat Live",
+                subtitle = "Minta izin layar tiap sesi. Periksa target bergerak di HP. Gambar pelacak tidak diunggah. Cuplikan Live biasa tetap dikirim ke Gemini.",
+                checked = config.enableLocalVision,
+                onCheckedChange = { v -> store.update { it.copy(enableLocalVision = v) } }
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            SettingToggleRow(
+                title = "Kursor Sky",
+                subtitle = "Kursor kecil mengikuti gerakan dan menetap di titik terakhir. Geser kursor untuk memindahkannya.",
                 checked = config.enableGlidingCursor,
                 onCheckedChange = { v -> store.update { it.copy(enableGlidingCursor = v) } }
             )
@@ -618,8 +639,8 @@ fun SettingsScreen(isExpandedScreen: Boolean) {
         SectionLabel("Keamanan, Suara & Tampilan")
         MinimalCard {
             SettingToggleRow(
-                title = "Konfirmasi Aksi Sensitif",
-                subtitle = "Pil Hitung Mundur untuk Kirim/Posting & Konfirmasi Instan untuk Bayar/Transfer/Hapus",
+                title = "Minta konfirmasi tindakan sensitif",
+                subtitle = "Default mati. Jika aktif, Sky meminta persetujuan tindakan sensitif. Hitung mundur hanya di luar Live. Kirim otomatis WhatsApp punya sakelar tersendiri.",
                 checked = config.confirmSensitiveActions,
                 onCheckedChange = { v -> store.update { it.copy(confirmSensitiveActions = v) } }
             )

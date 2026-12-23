@@ -17,7 +17,7 @@ object SetOfMarkRenderer {
 
     // Crisp 768px short edge preserves small buttons, prices, chat text, and icons across Z Fold 7 Cover & Unfolded 8" displays!
     private const val TARGET_SHORT_EDGE = 768
-    private const val JPEG_QUALITY = 76
+    private const val JPEG_QUALITY = 83
 
     /**
      * Checks a pixel sample grid across the lower 80% of the screen (excluding the top 20% strip
@@ -98,7 +98,9 @@ object SetOfMarkRenderer {
                 textAlign = Paint.Align.CENTER
             }
 
-            val interactiveNodes = nodes.filter { it.isClickable || it.isEditable || it.isVisualControl }.take(90)
+            // Avoid covering text on chats, lists, articles and shopping grids.
+            val interactiveNodes = nodes.filter { (it.isClickable || it.isEditable || it.isVisualControl) &&
+                it.text.isBlank() && !it.isDisabled }.take(45)
             for (node in interactiveNodes) {
                 val left = (node.boundsNorm.left / 1000f) * outW
                 val top = (node.boundsNorm.top / 1000f) * outH

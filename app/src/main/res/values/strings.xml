@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Skydive Fold</string>
-    <string name="accessibility_service_label">Skydive Fold Agent</string>
-    <string name="accessibility_service_description">Membaca struktur layar dan menjalankan sentuhan/navigasi otomatis saat diminta oleh Skydive Fold. Tekan Volume Bawah kapan saja untuk berhenti instan.</string>
+    <string name="app_name">Skydive Fold Classic</string>
+    <string name="accessibility_service_label">Skydive Fold Classic Agent</string>
+    <string name="accessibility_service_description">Membaca struktur layar dan menjalankan sentuhan/navigasi otomatis saat diminta oleh Skydive Fold Classic. Tekan Volume Bawah kapan saja untuk berhenti instan.</string>
 </resources>

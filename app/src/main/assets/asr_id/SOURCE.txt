@@ -1,0 +1,8 @@
+https://huggingface.co/spacewave/sherpa-onnx-streaming-zipformer2-id/tree/4e5a13cbe3e9cd4e3775447d86178ef51759096f
+MIT • spacewave
+
+40bd00b5cb7202da39b53884d7e3914bf0227c4f02c7e3cc41fc2cc9b6f3dba4  README.md
+6544848ca80b557ec3c8569169522dc6243b5bc9b296ea73791728510caacb4a  decoder-iter-100000-avg-15-chunk-32-left-256.int8.onnx
+3a6f85f5d199ad0d495562988af017a75d4ae81b51126db240d959b065d6eaad  encoder-iter-100000-avg-15-chunk-32-left-256.int8.onnx
+4b89d96292460a92dedcb39e0b17904f10dbad335a8ab11015e567b4864102e0  joiner-iter-100000-avg-15-chunk-32-left-256.int8.onnx
+f0b6f5bf602d96f60d79bb17192c51eeffb6189250f132b1dfdf72b130d66968  tokens.txt

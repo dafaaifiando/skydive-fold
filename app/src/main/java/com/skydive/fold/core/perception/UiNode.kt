@@ -88,36 +88,21 @@ data class ScreenSnapshot(
     val visibleWindowPackages: List<String> = emptyList(),
     val isKeyboardOpen: Boolean = false
 ) {
-    /**
-     * Compact structural fingerprint used by Loop Guard AND Real-Time Live Vision Streaming
-     * to detect ANY meaningful UI update — including newly arrived WhatsApp/Telegram messages
-     * at the BOTTOM of the chat list (hashes both top 20 and bottom 25 nodes + total node count!).
-     */
-    val stateFingerprint: String
-        get() = buildString {
-            append(packageName)
-            append('#')
-            append(nodes.size)
-            append('|')
-            val head = nodes.take(20)
-            head.forEach {
-                append(it.displayLabel.take(28))
-                append(':')
-                append(it.boundsNorm.centerX / 25)
-                append(',')
-                append(it.boundsNorm.centerY / 25)
-                append(';')
-            }
-            if (nodes.size > 20) {
-                append("||")
-                nodes.drop(20).takeLast(25).forEach {
-                    append(it.displayLabel.take(36))
-                    append(':')
-                    append(it.boundsNorm.centerX / 25)
-                    append(',')
-                    append(it.boundsNorm.centerY / 25)
-                    append(';')
-                }
-            }
+    /** Include the middle of lists, text suffixes, focus, keyboard and geometry. */
+    val stateFingerprint:String by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        var h=17L
+        fun mix(v:Int){h=h*1000003L+v}
+        mix(packageName.hashCode())
+        mix(geometry.hashCode())
+        mix(isKeyboardOpen.hashCode())
+        mix(visibleWindowPackages.hashCode())
+        for(n in nodes){
+            mix(n.somId);mix(n.displayLabel.hashCode());mix(n.viewId.hashCode())
+            mix(n.boundsNorm.centerX/10);mix(n.boundsNorm.centerY/10)
+            mix(n.boundsNorm.width/10);mix(n.boundsNorm.height/10)
+            mix(n.isFocused.hashCode());mix(n.isChecked.hashCode())
+            mix(n.isSelected.hashCode());mix(n.isDisabled.hashCode())
         }
+        h.toString()+"/"+nodes.size
+    }
 }

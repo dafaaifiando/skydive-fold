@@ -109,6 +109,7 @@ object LiveSpeechPolicy {
     private val ambiguousSingleStopWords = setOf("diam", "diem", "stop", "berhenti", "cukup", "selesai")
 
     fun parseStopListeningCommand(userUtterance: String): StopListeningMatch? {
+        if(MessageCommand.parse(userUtterance)!=null)return null
         val clean = normalizeSpeech(userUtterance)
         if (clean.length < 3) return null
         if (stopExclusionActionRegex.containsMatchIn(clean)) return null
@@ -265,6 +266,21 @@ object LiveSpeechPolicy {
      * Detects when a native-audio model stutters or repeats the exact same sentence/phrase
      * multiple times inside a SINGLE turn (e.g. "Baterai 80 persen. Baterai 80 persen.").
      */
+    // Existing long-sentence detector misses "Maaf. Maaf. Maaf." and short two-word loops.
+    internal fun isShortReplyLoop(reply:String, user:String):Boolean {
+        if (explicitRepeatRequestRegex.containsMatchIn(user.lowercase(Locale.ROOT))) return false
+        val tokens=normalizeSpeech(reply).split(' ').filter { it.isNotBlank() }
+        val n=tokens.size
+        for (width in 1..3) {
+            if (n < 3*width) continue
+            val last=tokens.subList(n-width,n)
+            if (last.sumOf { it.length } < 3 || last.any { it.any(Char::isDigit) }) continue
+            if (last == tokens.subList(n-2*width,n-width) &&
+                last == tokens.subList(n-3*width,n-2*width)) return true
+        }
+        return false
+    }
+
     fun hasIntraTurnRepetition(
         currentTurnText: String,
         lastUserUtterance: String = ""

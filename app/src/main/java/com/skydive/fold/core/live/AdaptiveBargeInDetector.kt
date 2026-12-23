@@ -14,7 +14,8 @@ package com.skydive.fold.core.live
  */
 class AdaptiveBargeInDetector(
     private val maxPreRollChunks: Int = 3,
-    private val echoEnvelopeWindowChunks: Int = 7
+    private val echoEnvelopeWindowChunks: Int = 7,
+    private val chunkMs:Int = 100
 ) {
     private val preRoll = ArrayDeque<ByteArray>(maxPreRollChunks + 1)
     private val recentAiLevels = ArrayDeque<Float>(echoEnvelopeWindowChunks + 1)
@@ -60,7 +61,8 @@ class AdaptiveBargeInDetector(
             aiSpeechLevel = delayedEnvelope,
             isHardwareAudioActive = isHardwareAudioActive
         )
-        val requiredChunks = if (delayedEnvelope < 0.02f && !isHardwareAudioActive) 2 else 3
+        val holdMs = if (delayedEnvelope < 0.02f && !isHardwareAudioActive) 200 else 300
+        val requiredChunks = (holdMs+chunkMs-1)/chunkMs
 
         if (micRms >= threshold) {
             consecutiveHotChunks++

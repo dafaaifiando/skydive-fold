@@ -80,7 +80,7 @@ data class AgentConfig(
     // UX & Safety
     val defaultMode: AgentMode = AgentMode.ACTION,
     val visionAttachMode: VisionAttachMode = VisionAttachMode.ALWAYS,
-    val confirmSensitiveActions: Boolean = true,
+    val confirmSensitiveActions: Boolean = false,
     val confirmCountdownSeconds: Int = 3,
     val maxStepsPerTask: Int = 30,
     val speechLanguage: String = "id-ID",
@@ -90,6 +90,10 @@ data class AgentConfig(
     val enableGeminiLive: Boolean = true,
     val geminiLiveVoice: String = "Aoede",
     val enablePrivacyRedaction: Boolean = true,
+    val autoWhatsApp:Boolean = false,
+    val enableInstantVoice: Boolean = true,
+    val enableVoiceDenoise: Boolean = true,
+    val enableLocalVision: Boolean = true,
     val enableGlidingCursor: Boolean = true,
     val enableWakeWord: Boolean = false,
     val autoDuckMediaDuringLive: Boolean = true
@@ -303,7 +307,7 @@ class AgentConfigStore(context: Context) {
                 ?: "bytedance/ui-tars-1.5-7b",
             defaultMode = mode,
             visionAttachMode = vision,
-            confirmSensitiveActions = prefs.getBoolean("confirm_sensitive", true),
+            confirmSensitiveActions = prefs.getBoolean("classic_confirm_actions", false),
             confirmCountdownSeconds = prefs.getInt("confirm_countdown", 3),
             maxStepsPerTask = loadedMaxSteps,
             speechLanguage = prefs.getString("speech_lang", "id-ID") ?: "id-ID",
@@ -312,6 +316,10 @@ class AgentConfigStore(context: Context) {
             enableGeminiLive = prefs.getBoolean("enable_gemini_live", true),
             geminiLiveVoice = prefs.getString("gemini_live_voice", "Aoede") ?: "Aoede",
             enablePrivacyRedaction = prefs.getBoolean("enable_privacy_redaction", true),
+            autoWhatsApp = prefs.getBoolean("auto_whatsapp", false),
+            enableInstantVoice = prefs.getBoolean("enable_instant_voice", true),
+            enableVoiceDenoise = prefs.getBoolean("enable_voice_denoise", true),
+            enableLocalVision = prefs.getBoolean("enable_local_vision", true),
             enableGlidingCursor = prefs.getBoolean("enable_gliding_cursor", true),
             enableWakeWord = prefs.getBoolean("enable_wake_word", false),
             autoDuckMediaDuringLive = prefs.getBoolean("auto_volume_dip_live_v3", true)
@@ -342,7 +350,7 @@ class AgentConfigStore(context: Context) {
             .putString("ui_tars_model", c.uiTarsModel)
             .putString("default_mode", c.defaultMode.name)
             .putString("vision_mode", c.visionAttachMode.name)
-            .putBoolean("confirm_sensitive", c.confirmSensitiveActions)
+            .putBoolean("classic_confirm_actions", c.confirmSensitiveActions)
             .putInt("confirm_countdown", c.confirmCountdownSeconds)
             .putInt("max_steps", c.maxStepsPerTask)
             .putString("speech_lang", c.speechLanguage)
@@ -351,6 +359,10 @@ class AgentConfigStore(context: Context) {
             .putBoolean("enable_gemini_live", c.enableGeminiLive)
             .putString("gemini_live_voice", c.geminiLiveVoice)
             .putBoolean("enable_privacy_redaction", c.enablePrivacyRedaction)
+            .putBoolean("auto_whatsapp", c.autoWhatsApp)
+            .putBoolean("enable_instant_voice", c.enableInstantVoice)
+            .putBoolean("enable_voice_denoise", c.enableVoiceDenoise)
+            .putBoolean("enable_local_vision", c.enableLocalVision)
             .putBoolean("enable_gliding_cursor", c.enableGlidingCursor)
             .putBoolean("enable_wake_word", c.enableWakeWord)
             .putBoolean("auto_volume_dip_live_v3", c.autoDuckMediaDuringLive)

@@ -365,7 +365,7 @@ class WakeWordForegroundService : Service() {
         private const val TAG = "SkydiveWake"
         private const val CHANNEL_ID = "skydive_wake_word"
         private const val NOTIF_ID = 4207
-        private const val ACTION_STOP = "com.skydive.fold.STOP_WAKE_WORD"
+        private const val ACTION_STOP = "com.skydive.fold.classic.STOP_WAKE_WORD"
 
         @Volatile
         private var activeInstance: WakeWordForegroundService? = null

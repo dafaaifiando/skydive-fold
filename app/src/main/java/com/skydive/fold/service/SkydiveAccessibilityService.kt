@@ -75,11 +75,13 @@ import com.skydive.fold.core.routing.MultiCursorBatchGuard
 import com.skydive.fold.core.routing.SwipeDirection
 import com.skydive.fold.core.routing.SystemKeyAction
 import com.skydive.fold.ui.overlay.OverlayCaptionAndDrawerHud
-import com.skydive.fold.ui.overlay.OverlayOrbOnly
+import com.skydive.fold.ui.overlay.SkydivePointer
+import com.skydive.fold.ui.overlay.CursorDock
 import com.skydive.fold.ui.overlay.VisualAnnotationOverlay
 import com.skydive.fold.ui.theme.SkydiveFoldTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import com.skydive.fold.core.live.LiveFrames
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -124,13 +126,30 @@ class SkydiveAccessibilityService :
 
     private var lastForegroundPackage: String = ""
     private var lastScreenshotTimestampMs: Long = 0L
-    private var cachedScreenshotPair: Pair<String?, Boolean>? = null
-    private var cachedInstalledAppsHint: String? = null
+    private val captureLock=kotlinx.coroutines.sync.Mutex()
+    @Volatile private var minCaptureGap=LiveFrames.captureInterval
+    @Volatile private var tooFast=false
+    @Volatile private var cachedInstalledAppsHint: String? = null
+    private val loadingAppIndex=java.util.concurrent.atomic.AtomicBoolean(false)
+
+    // PackageManager can take seconds on a cold process. Never delay a screen,
+    // gesture or Live connection for this optional, local launcher index.
+    private fun warmAppIndex() {
+        if(cachedInstalledAppsHint!=null || !loadingAppIndex.compareAndSet(false,true))return
+        serviceScope.launch(Dispatchers.IO) {
+            val since=android.os.SystemClock.elapsedRealtime()
+            try { getInstalledAppsHint() }
+            finally {
+                loadingAppIndex.set(false)
+                Log.i("ClassicRT","app_index_ms="+(android.os.SystemClock.elapsedRealtime()-since))
+            }
+        }
+    }
 
     private var overlayWindowContext: Context? = null
     private var overlayWindowManager: WindowManager? = null
     private var annotationView: ComposeView? = null
-    private var orbView: ComposeView? = null
+    private var orbView: SkydivePointer? = null
     private var orbParams: WindowManager.LayoutParams? = null
     private var captionView: ComposeView? = null
     private var captionParams: WindowManager.LayoutParams? = null
@@ -152,6 +171,9 @@ class SkydiveAccessibilityService :
     private var captionDetachJob: Job? = null
     private var orbMoveAnimator: ValueAnimator? = null
     private var userPinnedOrb: Boolean = false
+    // Session-local normalized anchor only. Do not persist screen coordinates.
+    private var lastLanding: Pair<Float,Float>? = null
+    private var holdingPointer=false
     @Volatile
     private var orbHiddenForBankingApp: Boolean = false
     private var lastDisplayConfigKey: Triple<Int, Int, Int> = Triple(0, 0, 0)
@@ -173,6 +195,7 @@ class SkydiveAccessibilityService :
         initVisualWindowContext()
         refreshDisplayMetrics()
         deviceControls.registerCallbacks()
+        warmAppIndex()
         SkydiveApp.instance.orchestrator.attachBridge(this)
         SkydiveApp.instance.liveEngine.attachBridge(
             executor = this,
@@ -239,7 +262,6 @@ class SkydiveAccessibilityService :
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        cachedScreenshotPair = null
         cachedInstalledAppsHint = null
         SkydiveHttpClient.evictIdleConnections()
         mainExecutor.execute {
@@ -270,9 +292,14 @@ class SkydiveAccessibilityService :
                     runCatching { overlayWindowManager?.updateViewLayout(v, lp) }
                 }
             }
-            userPinnedOrb = false
             uiHandler.removeCallbacks(autoDodgeRunnable)
-            uiHandler.postDelayed(autoDodgeRunnable, 240L)
+            val last=lastLanding
+            if(last!=null){
+                settlePointer(last.first*g.widthPx,last.second*g.heightPx)
+            } else {
+                userPinnedOrb=false
+                uiHandler.postDelayed(autoDodgeRunnable,240L)
+            }
         }
     }
 
@@ -416,9 +443,7 @@ class SkydiveAccessibilityService :
                 lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
             }
 
-            // 1. FIXED 64dp Skydive Floating Orb — Top-Center default, ZERO text inside this window ->
-            // 100% locked position (NEVER shifts when captions appear!) + smart auto-dodge away from buttons!
-            // (annotationView & captionView are attached LAZILY only when active -> saves ~18MB EGL RAM while idle!)
+            // A 48 dp touch target around the compact Sky cursor.
             val orbPx = getOrbSizePx()
             val edgePx = dpToPx(14)
             val topSafeY = getTopSafeOrbY()
@@ -431,6 +456,8 @@ class SkydiveAccessibilityService :
                 edgeMarginPx = edgePx
             ).first()
             userPinnedOrb = false
+            lastLanding=null
+            holdingPointer=false
 
             val lp = WindowManager.LayoutParams(
                 orbPx,
@@ -455,11 +482,9 @@ class SkydiveAccessibilityService :
 
             val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop.coerceAtLeast(dpToPx(6))
             val touchSlopSq = (touchSlop * touchSlop).toFloat()
-            val view = ComposeView(ctx).apply {
-                setViewTreeLifecycleOwner(this@SkydiveAccessibilityService)
-                setViewTreeSavedStateRegistryOwner(this@SkydiveAccessibilityService)
-                setViewTreeViewModelStoreOwner(this@SkydiveAccessibilityService)
-
+            val view = SkydivePointer(ctx, isControl=true).apply {
+                targetChanged(true)
+                onLand = { x,y -> if(orbView===this)settlePointer(x,y) }
                 // Unified native 120Hz raw-screen touch controller for Tap, 420ms Long-Press, and 1:1 Drag.
                 // Completely eliminates Compose pointerInput tap-vs-drag contention AND WindowManager drag jitter!
                 var downRawX = 0f
@@ -478,6 +503,7 @@ class SkydiveAccessibilityService :
                 setOnTouchListener { v, ev ->
                     when (ev.actionMasked) {
                         MotionEvent.ACTION_DOWN -> {
+                            holdingPointer=true
                             orbMoveAnimator?.cancel()
                             downRawX = ev.rawX
                             downRawY = ev.rawY
@@ -496,6 +522,7 @@ class SkydiveAccessibilityService :
                             if (!isDragging && (dx * dx + dy * dy) >= touchSlopSq) {
                                 isDragging = true
                                 userPinnedOrb = true
+                                lastLanding=null
                                 uiHandler.removeCallbacks(longPressRunnable)
                                 v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                             }
@@ -517,6 +544,7 @@ class SkydiveAccessibilityService :
                             true
                         }
                         MotionEvent.ACTION_UP -> {
+                            holdingPointer=false
                             uiHandler.removeCallbacks(longPressRunnable)
                             if (isDragging) {
                                 orbParams?.let { params ->
@@ -536,16 +564,12 @@ class SkydiveAccessibilityService :
                             true
                         }
                         MotionEvent.ACTION_CANCEL -> {
+                            holdingPointer=false
                             uiHandler.removeCallbacks(longPressRunnable)
                             isDragging = false
                             true
                         }
                         else -> false
-                    }
-                }
-                setContent {
-                    SkydiveFoldTheme {
-                        OverlayOrbOnly()
                     }
                 }
             }
@@ -561,15 +585,25 @@ class SkydiveAccessibilityService :
     private fun startLazyOverlayWatchers() {
         overlayWatchJob?.cancel()
         overlayWatchJob = serviceScope.launch {
-            // Watcher 1: Lazily attach full-screen cursor/annotation overlay ONLY during active gestures/guidance
-            // (saves ~18MB EGL RAM while idle or passively listening in Live!)
+            launch {
+                val app = SkydiveApp.instance
+                combine(app.liveEngine.state,app.liveEngine.planning,
+                        app.orchestrator.uiState,app.voiceController.handsFreeEnabled){ live,waiting,ui,handsFree ->
+                    val busy = waiting || ui.phase==AgentPhase.THINKING || ui.phase==AgentPhase.ACTING ||
+                        live.status==LiveConnectionStatus.CONNECTING || live.status==LiveConnectionStatus.ACTING
+                    Triple(live.isActive || handsFree,busy,live.status==LiveConnectionStatus.SPEAKING)
+                }.distinctUntilChanged().collect { (on,busy,talking) ->
+                    orbView?.indicate(on,busy,talking)
+                }
+            }
+            // Keep the non-touchable gesture window warm throughout Live.
             launch {
                 combine(
                     SkydiveApp.instance.orchestrator.uiState,
                     SkydiveApp.instance.liveEngine.state
                 ) { ui, live ->
                     ui.visualAnnotation != null ||
-                        live.status == LiveConnectionStatus.ACTING ||
+                        live.isActive ||
                         ui.phase == AgentPhase.ACTING ||
                         ui.phase == AgentPhase.GUIDING
                 }.distinctUntilChanged().collect { needsAnn ->
@@ -584,7 +618,7 @@ class SkydiveAccessibilityService :
                             val uiNow = SkydiveApp.instance.orchestrator.uiState.value
                             val liveNow = SkydiveApp.instance.liveEngine.state.value
                             val stillNeeded = uiNow.visualAnnotation != null ||
-                                liveNow.status == LiveConnectionStatus.ACTING ||
+                                liveNow.isActive ||
                                 uiNow.phase == AgentPhase.ACTING ||
                                 uiNow.phase == AgentPhase.GUIDING
                             if (!stillNeeded) {
@@ -715,7 +749,7 @@ class SkydiveAccessibilityService :
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.CENTER
+            gravity = if (LocalVision.enabled) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL else Gravity.CENTER
             @Suppress("DEPRECATION")
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         }
@@ -772,7 +806,12 @@ class SkydiveAccessibilityService :
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
         }
         // Position Quick Drawer near top-center below Orb when keyboard-focusable so Samsung Keyboard NEVER covers input!
-        val newGravity = if (effectiveFocusable) (Gravity.TOP or Gravity.CENTER_HORIZONTAL) else Gravity.CENTER
+        val newGravity = when {
+            effectiveFocusable -> Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            // Keep passive speech captions off the object being tracked in the centre.
+            LocalVision.enabled && !desiredCaptionTouchable -> Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            else -> Gravity.CENTER
+        }
         val newY = if (effectiveFocusable) (getTopSafeOrbY() + getOrbSizePx() + dpToPx(14)) else 0
         if (params.flags != newFlags || params.gravity != newGravity || params.y != newY) {
             params.flags = newFlags
@@ -878,6 +917,7 @@ class SkydiveAccessibilityService :
             wantsCenter && !wantsLeft && !wantsRight -> topY
             else -> midY
         }
+        lastLanding=null
         userPinnedOrb = !(wantsCenter && wantsTop && !wantsLeft && !wantsRight)
         mainExecutor.execute {
             animateOrbTo(targetX, targetY)
@@ -989,12 +1029,13 @@ class SkydiveAccessibilityService :
         showQuickDrawerFlow.value = false
         val wm = overlayWindowManager
         orbView?.let { v ->
-            runCatching { v.disposeComposition() }
             runCatching { wm?.removeViewImmediate(v) }
         }
         detachCaptionView()
         detachAnnotationView()
         orbView = null
+        lastLanding=null
+        holdingPointer=false
         orbParams = null
         _isOverlayVisible.value = false
         SkydiveApp.instance.voiceController.stopHandsFree()
@@ -1009,7 +1050,28 @@ class SkydiveAccessibilityService :
         return (dp * density).toInt()
     }
 
-    private fun getOrbSizePx(): Int = dpToPx(64)
+    private fun getOrbSizePx(): Int = dpToPx(CursorDock.CONTROL_DP)
+
+    private fun settlePointer(x:Float,y:Float) {
+        val view=orbView?:return
+        val lp=orbParams?:return
+        val wm=overlayWindowManager?:return
+        if(holdingPointer || !view.isAttachedToWindow)return
+        val g=SkydiveApp.instance.foldDisplayManager.geometry.value
+        if(g.widthPx<=0 || g.heightPx<=0)return
+        val density=view.resources.displayMetrics.density
+        val dx=CursorDock.axis(x,g.widthPx,lp.width,density)
+        val dy=CursorDock.axis(y,g.heightPx,lp.height,density)
+        userPinnedOrb=true
+        uiHandler.removeCallbacks(autoDodgeRunnable)
+        orbMoveAnimator?.cancel()
+        lastLanding=(x/g.widthPx).coerceIn(0f,1f) to (y/g.heightPx).coerceIn(0f,1f)
+        view.placeTip(dx.tip,dy.tip)
+        lp.x=dx.origin
+        lp.y=dy.origin
+        runCatching { wm.updateViewLayout(view,lp) }
+            .onSuccess { Log.i("ClassicRT","cursor_parked=true") }
+    }
 
     private fun getTopSafeOrbY(): Int {
         val insetTop = runCatching {
@@ -1103,51 +1165,20 @@ class SkydiveAccessibilityService :
         }
     }
 
-    private suspend fun dodgeOrbIfNearPoint(tapX: Float, tapY: Float) {
-        val params = orbParams ?: return
-        val geom = SkydiveApp.instance.foldDisplayManager.geometry.value
-        val orbPx = getOrbSizePx()
-        val dodge = OrbPositionPlanner.chooseDodgeSlotForPoint(
-            currentX = params.x,
-            currentY = params.y,
-            targetX = tapX.toInt(),
-            targetY = tapY.toInt(),
-            screenW = geom.widthPx,
-            screenH = geom.heightPx,
-            orbSizePx = orbPx,
-            topSafeY = getTopSafeOrbY(),
-            edgeMarginPx = dpToPx(14)
-        ) ?: return
-        withContext(Dispatchers.Main) {
-            animateOrbTo(dodge.x, dodge.y)
-        }
-        delay(120L)
-    }
-
+    // withOverlayTouchPassThrough already makes the control transparent for
+    // automated taps and swipes. No cursor relocation on the dispatch path.
     // =========================================================================
     // Automatic Background Smart Vision (AccessibilityService.takeScreenshot)
     // =========================================================================
 
     private suspend fun takeSilentBackgroundScreenshot(
         nodes: List<UiNode>,
-        extraSensitiveRects: List<NodeRect>,
-        forceFresh: Boolean
+        extraSensitiveRects: List<NodeRect>
     ): Pair<String?, Boolean> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return (null to false)
 
-        // Respect Android's 1-second takeScreenshot throttle cleanly.
-        // When forceFresh=true (post-action inspection), NEVER serve a stale pre-action JPEG!
-        val now = System.currentTimeMillis()
-        val elapsedSinceLast = now - lastScreenshotTimestampMs
-        if (elapsedSinceLast < 1050L) {
-            if (!forceFresh) {
-                cachedScreenshotPair?.let { return it }
-            }
-            delay(1050L - elapsedSinceLast)
-        }
-
         val rawDeferred = CompletableDeferred<Pair<Bitmap?, Boolean>>()
-        lastScreenshotTimestampMs = System.currentTimeMillis()
+        lastScreenshotTimestampMs = android.os.SystemClock.elapsedRealtime()
 
         // Run HardwareBuffer -> ARGB_8888 copy OFF the Main Thread on dedicated screenshotExecutor!
         runCatching {
@@ -1179,6 +1210,10 @@ class SkydiveAccessibilityService :
 
                     override fun onFailure(errorCode: Int) {
                         Log.w("SkydiveVision", "takeScreenshot failed code=$errorCode")
+                        if(errorCode==AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT){
+                            minCaptureGap=LiveFrames.onThrottle(minCaptureGap)
+                            tooFast=true
+                        }
                         // Android API 30-36: ERROR_TAKE_SCREENSHOT_SECURE_WINDOW == 6 (NOT 4 which is INVALID_DISPLAY!)
                         val isSecureWindow = errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_SECURE_WINDOW
                         rawDeferred.complete(null to isSecureWindow)
@@ -1219,7 +1254,6 @@ class SkydiveAccessibilityService :
                     )
                 }
                 val pair = encoded to isSecure
-                cachedScreenshotPair = pair
                 pair
             } catch (t: Throwable) {
                 Log.e("SkydiveVision", "Render SoM error: ${t.message}")
@@ -1304,6 +1338,38 @@ class SkydiveAccessibilityService :
     }
 
     override suspend fun captureSnapshot(includeScreenshot: Boolean, forceFresh: Boolean): ScreenSnapshot {
+        if(!includeScreenshot)return readSnapshot(false)
+        // Wait before sampling nodes, badges and redaction rectangles.
+        val requestedAt=android.os.SystemClock.elapsedRealtime()
+        captureLock.lock()
+        var waited=0L
+        try {
+            for(attempt in 0..1){
+                val remaining=LiveFrames.waitForCapture(android.os.SystemClock.elapsedRealtime(),lastScreenshotTimestampMs,minCaptureGap)
+                if(remaining>0){ waited+=remaining;delay(remaining) }
+                tooFast=false
+                val snap=readSnapshot(true)
+                if(tooFast && attempt==0)continue
+                if(snap.screenshotBase64Jpeg!=null){
+                    val front=withContext(Dispatchers.Main){
+                        findTargetAppRootWindows().mapNotNull { it.packageName?.toString() }
+                            .firstOrNull { it.isNotBlank() && it!=packageName }
+                    }
+                    if(front!=snap.packageName || snap.geometry!=SkydiveApp.instance.foldDisplayManager.geometry.value){
+                        Log.i("ClassicRT","frame_drop=context_changed")
+                        return readSnapshot(false)
+                    }
+                }
+                return snap
+            }
+            return readSnapshot(false)
+        }finally{
+            captureLock.unlock()
+            Log.i("ClassicRT","capture_ms="+(android.os.SystemClock.elapsedRealtime()-requestedAt)+" cooldown_ms="+waited)
+        }
+    }
+
+    private suspend fun readSnapshot(includeScreenshot:Boolean):ScreenSnapshot {
         refreshDisplayMetrics()
         val geometry = SkydiveApp.instance.foldDisplayManager.geometry.value
 
@@ -1338,7 +1404,7 @@ class SkydiveAccessibilityService :
         var isFlagSecure = false
         if (includeScreenshot) {
             val extraSensitiveRects = UiTreePruner.extractAllSensitiveRects(rawElements, geometry)
-            val (img, secure) = takeSilentBackgroundScreenshot(pruned, extraSensitiveRects, forceFresh)
+            val (img, secure) = takeSilentBackgroundScreenshot(pruned, extraSensitiveRects)
             base64 = img
             isFlagSecure = secure
         }
@@ -1349,7 +1415,7 @@ class SkydiveAccessibilityService :
             geometry = geometry,
             screenshotBase64Jpeg = base64,
             isFlagSecureDetected = isFlagSecure,
-            installedAppsHint = getInstalledAppsHint(),
+            installedAppsHint = cachedInstalledAppsHint ?: run { warmAppIndex(); "" },
             visibleWindowPackages = visiblePkgs,
             isKeyboardOpen = keyboardOpen
         )
@@ -1492,29 +1558,26 @@ class SkydiveAccessibilityService :
 
     override suspend fun executeAction(action: AgentAction, snapshot: ScreenSnapshot): String {
         val geom = SkydiveApp.instance.foldDisplayManager.geometry.value
-        // Any UI-mutating action immediately invalidates the screenshot cache so post-action
-        // verification NEVER sees a stale pre-action frame!
-        if (action !is AgentAction.Wait &&
-            action !is AgentAction.GuideHighlight &&
-            action !is AgentAction.RequestSecureHandoff &&
-            action !is AgentAction.Done
-        ) {
-            cachedScreenshotPair = null
-        }
         return when (action) {
             is AgentAction.TapNode -> {
                 val origNode = snapshot.nodes.firstOrNull { it.somId == action.somId }
                     ?: return "Elemen #${action.somId} tidak ditemukan"
                 val liveTarget = resolveLiveLockOnTarget(origNode)
                     ?: return "TARGET_MOVED_OFFSCREEN: Elemen '${origNode.displayLabel}' sudah bergeser keluar layar sebelum diketuk (dibatalkan agar tidak salah pencet elemen lain)."
-                val ok = performTap(liveTarget.boundsPx.centerX.toFloat(), liveTarget.boundsPx.centerY.toFloat())
-                if (ok) "OK" else "Gagal ketuk"
+                if (rootInActiveWindow?.packageName?.toString() != snapshot.packageName)
+                    return "ACTION_BLOCKED_VISUAL: aplikasi berganti"
+                var rejected = false
+                val ok = performTap(liveTarget.boundsPx.centerX.toFloat(), liveTarget.boundsPx.centerY.toFloat()) { rejected = true }
+                if (rejected) "DISPATCH_REJECTED" else if (ok) "OK" else "Gagal ketuk"
             }
 
             is AgentAction.TapNormalized -> {
                 val (px, py) = geom.toPixels(action.xNorm, action.yNorm)
-                val ok = performTap(px, py)
-                if (ok) "OK" else "Gagal ketuk"
+                if (rootInActiveWindow?.packageName?.toString() != snapshot.packageName)
+                    return "ACTION_BLOCKED_VISUAL: aplikasi berganti"
+                var rejected = false
+                val ok = performTap(px, py) { rejected = true }
+                if (rejected) "DISPATCH_REJECTED" else if (ok) "OK" else "Gagal ketuk"
             }
 
             is AgentAction.LongPressNode -> {
@@ -1777,15 +1840,15 @@ class SkydiveAccessibilityService :
     override fun showTapIndicator(xNorm: Int, yNorm: Int) = Unit
 
     private suspend fun takeCleanUserScreenshot(): Boolean {
-        var prevOrbVis: Int? = null
+        var capturedControl: SkydivePointer? = null
         var prevCapVis: Int? = null
         var prevAnnVis: Int? = null
         return try {
             withContext(Dispatchers.Main) {
-                prevOrbVis = orbView?.visibility
+                capturedControl = orbView
                 prevCapVis = captionView?.visibility
                 prevAnnVis = annotationView?.visibility
-                orbView?.visibility = View.INVISIBLE
+                capturedControl?.hideForCapture(true)
                 captionView?.visibility = View.INVISIBLE
                 annotationView?.visibility = View.INVISIBLE
             }
@@ -1797,7 +1860,7 @@ class SkydiveAccessibilityService :
             ok
         } finally {
             withContext(NonCancellable + Dispatchers.Main) {
-                if (prevOrbVis != null) orbView?.visibility = prevOrbVis!!
+                capturedControl?.hideForCapture(false)
                 if (prevCapVis != null) captionView?.visibility = prevCapVis!!
                 if (prevAnnVis != null) annotationView?.visibility = prevAnnVis!!
             }
@@ -1834,7 +1897,7 @@ class SkydiveAccessibilityService :
      * so our own overlay NEVER intercepts taps or accidentally stops itself (fixes Spotify, Instagram, Chrome!).
      * Uses NonCancellable in finally so cancelling a task NEVER leaves the orb permanently untouchable!
      */
-    private suspend fun <T> withOverlayTouchPassThrough(block: suspend () -> T): T {
+    private suspend fun <T> withOverlayTouchPassThrough(tapX:Float?=null,tapY:Float?=null,block: suspend () -> T): T {
         val view = orbView
         val params = orbParams
         val wm = overlayWindowManager
@@ -1843,7 +1906,16 @@ class SkydiveAccessibilityService :
         if (wm != null) {
             withContext(Dispatchers.Main) {
                 isTouchPassThroughActive = true
-                if (view != null && params != null &&
+                // Skip the window relayout only for a stationary control clearly outside a single tap.
+                val outside=if(view!=null && tapX!=null && tapY!=null && view.isShown &&
+                    view.width>0 && view.height>0 && orbMoveAnimator?.isRunning!=true){
+                    val xy=IntArray(2)
+                    view.getLocationOnScreen(xy)
+                    val margin=dpToPx(4)
+                    tapX<xy[0]-margin || tapX>xy[0]+view.width+margin ||
+                        tapY<xy[1]-margin || tapY>xy[1]+view.height+margin
+                }else false
+                if (!outside && view != null && params != null &&
                     (params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) == 0
                 ) {
                     params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -1894,9 +1966,8 @@ class SkydiveAccessibilityService :
         }
     }
 
-    private suspend fun performTap(x: Float, y: Float): Boolean {
-        dodgeOrbIfNearPoint(x, y)
-        return withOverlayTouchPassThrough {
+    private suspend fun performTap(x: Float, y: Float, onRejected: () -> Unit = {}): Boolean {
+        return withOverlayTouchPassThrough(x,y) {
             withContext(Dispatchers.Main) {
                 val path = Path().apply { moveTo(x, y) }
                 val stroke = GestureDescription.StrokeDescription(path, 0L, 65L)
@@ -1915,14 +1986,13 @@ class SkydiveAccessibilityService :
                     },
                     null
                 )
-                if (!dispatched) false else (withTimeoutOrNull(1400L) { deferred.await() } ?: true)
+                if (!dispatched) { onRejected(); false } else (withTimeoutOrNull(1400L) { deferred.await() } ?: false)
             }
         }
     }
 
     private suspend fun performLongPress(x: Float, y: Float, durationMs: Long = 750L): Boolean {
-        dodgeOrbIfNearPoint(x, y)
-        return withOverlayTouchPassThrough {
+        return withOverlayTouchPassThrough() {
             withContext(Dispatchers.Main) {
                 val path = Path().apply { moveTo(x, y) }
                 val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(450L, 2500L))
@@ -1960,7 +2030,6 @@ class SkydiveAccessibilityService :
         ey: Float,
         durationMs: Long = 450L
     ): Boolean {
-        dodgeOrbIfNearPoint(sx, sy)
         return withOverlayTouchPassThrough {
             withContext(Dispatchers.Main) {
                 val path = Path().apply {
@@ -2003,7 +2072,6 @@ class SkydiveAccessibilityService :
         f2EndY: Float,
         durationMs: Long = 420L
     ): Boolean {
-        dodgeOrbIfNearPoint((f1StartX + f2StartX) * 0.5f, (f1StartY + f2StartY) * 0.5f)
         return withOverlayTouchPassThrough {
             withContext(Dispatchers.Main) {
                 val dur = durationMs.coerceIn(220L, 1400L)
@@ -2196,7 +2264,7 @@ class SkydiveAccessibilityService :
     private suspend fun resolveLiveLockOnTarget(origNode: UiNode): UiNode? {
         val liveSnap = runCatching {
             captureSnapshot(includeScreenshot = false, forceFresh = false)
-        }.getOrNull() ?: return origNode
+        }.getOrNull() ?: return null
 
         return when (val lock = LiveTargetLockOn.resolveBeforeTouch(origNode, liveSnap)) {
             is LiveTargetLockOn.LockResult.Locked -> {

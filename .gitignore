@@ -26,3 +26,10 @@ local.properties
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Generated assets and local experiments
+.local/
+**/desktop.gradle.kts
+app/src/main/assets/asr_id/*.onnx
+*.log
+.env

@@ -630,7 +630,7 @@ class AgentOrchestrator(
                 val userPrompt = buildString {
                     appendLine(memory.buildMemoryContextPrompt(snapshot.packageName))
                     if (snapshot.installedAppsHint.isNotBlank() &&
-                        (step == 1 || snapshot.packageName.contains("launcher") || snapshot.packageName == "com.skydive.fold")
+                        (step == 1 || snapshot.packageName.contains("launcher") || snapshot.packageName == com.skydive.fold.BuildConfig.APPLICATION_ID)
                     ) {
                         appendLine()
                         appendLine("### Installed Apps on This Phone")

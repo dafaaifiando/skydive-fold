@@ -17,6 +17,8 @@
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -40,6 +42,12 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.SkydiveFold">
+
+        <activity android:name=".service.VisionConsentActivity" android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:taskAffinity="" android:excludeFromRecents="true" />
+        <service android:name=".service.LocalVisionService" android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
 
         <activity
             android:name=".MainActivity"
@@ -76,7 +84,7 @@
             android:name=".SkydiveLiveShortcut"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
-            android:label="Skydive Live"
+            android:label="Classic Live"
             android:targetActivity=".AssistTriggerActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -88,7 +96,7 @@
         <service
             android:name=".service.SkydiveVoiceInteractionService"
             android:exported="true"
-            android:label="Skydive Fold"
+            android:label="Skydive Fold Classic"
             android:permission="android.permission.BIND_VOICE_INTERACTION">
             <meta-data
                 android:name="android.voice_interaction"
@@ -128,7 +136,7 @@
             android:name=".service.SkydiveTileService"
             android:exported="true"
             android:icon="@drawable/ic_sky_status"
-            android:label="Skydive Live"
+            android:label="Classic Live"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
@@ -140,7 +148,7 @@
             android:name=".service.SkydiveBankingTileService"
             android:exported="true"
             android:icon="@drawable/ic_sky_status"
-            android:label="Mode m-Banking"
+            android:label="Classic • Mode m-Banking"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
